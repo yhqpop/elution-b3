@@ -1,0 +1,36 @@
+[project]
+name = "elution-b3"
+version = "1.0.0"
+description = "Self-evolving AI Agent framework with AST-level genetic programming"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.12"
+
+authors = [
+    {name = "HQ", email = ""},
+]
+
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+dependencies = [
+    "httpx>=0.27.0",
+    "beautifulsoup4>=4.12.0",
+    "pyyaml>=6.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/yhqpop/elution-b3"
+Documentation = "https://github.com/yhqpop/elution-b3/blob/main/README.md"
+
+[project.scripts]
+elution = "src.cli_main:main"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

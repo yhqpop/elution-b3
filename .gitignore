@@ -1,0 +1,39 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+env/
+dist/
+build/
+*.egg-info/
+*.tar.gz
+*.zip
+
+# Evolution data
+.elution/
+elution_b3_dist/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Config (user-specific)
+config.yaml
+*.local.yaml
+
+# Temp scripts (not part of project)
+package.py
+package.bat
+find_deps.py
+文档使用说明.txt
+
+# Tools (not core)
+tools/

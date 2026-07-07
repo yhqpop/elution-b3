@@ -1,0 +1,53 @@
+# Elution 配置文件示例
+# 复制到 ~/.elution/config.yaml 或项目根目录 elution.yaml
+# 优先级: CLI 参数 > 环境变量 > 此文件 > 默认值
+
+# 默认使用的 provider (openai / ollama / openrouter)
+default_provider: "ollama"
+
+# Provider 配置
+providers:
+  # OpenAI
+  openai:
+    api_key: "${ELUTION_OPENAI_API_KEY}"  # 支持环境变量引用
+    base_url: "https://api.openai.com/v1"
+    model: "gpt-4o"
+
+  # Ollama (本地)
+  ollama:
+    api_key: ""  # Ollama 不需要 API key
+    base_url: "http://localhost:11434/v1"
+    model: "qwen2.5:14b"
+
+  # OpenRouter (统一网关)
+  openrouter:
+    api_key: "${ELUTION_OR_API_KEY}"
+    base_url: "https://openrouter.ai/api/v1"
+    model: "anthropic/claude-sonnet-4"
+
+  # NVIDIA NIM
+  nvidia:
+    api_key: "${ELUTION_NV_API_KEY}"
+    base_url: "https://integrate.api.nvidia.com/v1"
+    model: "meta/llama-3.1-70b-instruct"
+
+# Agent 配置
+agent:
+  max_turns: 10            # 最大工具调用轮次
+  context_length: 131072   # 上下文窗口大小 (token)
+  temperature: 0.7         # 采样温度
+  max_tokens: 4096         # 最大输出 token
+  timeout: 120             # HTTP 请求超时 (秒)
+
+# 上下文压缩配置
+compression:
+  enabled: true            # 是否启用自动压缩
+  threshold: 0.7           # 触发阈值 (上下文使用率达 70% 时压缩)
+  protect_last_n: 10       # 保护最近 N 条消息不被压缩
+  summary_length: 4096     # 摘要目标长度
+
+# 记忆系统配置
+memory:
+  db_path: "~/.elution/memory.db"  # SQLite 数据库路径
+  max_results: 5            # RAG 检索最大返回数
+  similarity_threshold: 0.3 # 相似度阈值 (0-1)
