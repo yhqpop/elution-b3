@@ -527,8 +527,20 @@ class EvolutionController:
                         prompt_text = "\n>>> "
                     user_input = input(prompt_text).strip()
                 except (EOFError, KeyboardInterrupt):
-                    print("\n[系统] 再见！")
-                    break
+                    # Ctrl+C 在输入阶段：取消当前输入，不退出程序
+                    # 连续按两次则退出
+                    if hasattr(_proactive, '_interrupt_count'):
+                        _proactive._interrupt_count += 1
+                    elif _proactive is not None:
+                        _proactive._interrupt_count = 1
+                    else:
+                        print("\n[系统] 再见！")
+                        break
+                    if _proactive is not None and _proactive._interrupt_count >= 2:
+                        print("\n[系统] 再见！")
+                        break
+                    print("\n[系统] 按两次 Ctrl+C 退出，继续输入即可")
+                    continue
 
                 if not user_input:
                     continue
@@ -636,9 +648,12 @@ class EvolutionController:
                                 print(tip)
                         except Exception:
                             pass
-                except KeyboardInterrupt:
+                except (KeyboardInterrupt, asyncio.CancelledError):
                     if spinner:
                         spinner.fail("已中断")
+                    # 重置中断计数：asyncio 中一次 Ctrl+C 可能触发两次中断
+                    if _proactive is not None:
+                        _proactive._interrupt_count = 0
                 except Exception as e:
                     if spinner:
                         spinner.stop()

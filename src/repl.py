@@ -193,6 +193,102 @@ def handle_command(
         except Exception as e:
             return _fmt(formatter, f"$ {shell_cmd}\n执行失败: {e}")
 
+    # ---- /gitpush：提交代码并推送到 GitHub（需用户确认，可选文件）----
+    elif cmd == "/gitpush":
+        import subprocess
+        try:
+            # 1. 检查是否有变更
+            status = subprocess.run(
+                ["git", "status", "--porcelain"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if status.returncode != 0:
+                return _fmt(formatter, "❌ 不是 Git 仓库或 git 不可用")
+            changes = [l for l in status.stdout.split("\n") if l.strip()]
+            if not changes:
+                return _fmt(formatter, "📭 没有未提交的变更")
+
+            # 2. 显示变更内容（编号）
+            icons = {"M": "📝", "A": "➕", "D": "🗑️", "R": "📦", "?": "❓"}
+            lines = [f"📝 检测到 {len(changes)} 个文件变更:\n"]
+            for i, c in enumerate(changes, 1):
+                flag = c[:2].strip()
+                path = c[3:].strip()
+                lines.append(f"  [{i:2d}] {icons.get(flag, '•')} {flag} {path}")
+            lines.append("")
+            print()
+            print("\n".join(lines))
+
+            # 3. 用户选择文件
+            total = len(changes)
+            print(f"  选择要提交的文件（共 {total} 个）:")
+            print(f"    输入序号: 1,3,5  或 1-5  或 a=全部")
+            sel = input("  └─ ").strip().lower()
+
+            if sel in ("a", "all", ""):
+                selected = changes
+                selected_indices = list(range(1, total + 1))
+            else:
+                indices = set()
+                # 解析 "1,3,5" 和 "1-5" 和混合格式
+                for part in sel.replace("，", ",").split(","):
+                    part = part.strip()
+                    if not part:
+                        continue
+                    if "-" in part:
+                        try:
+                            a, b = part.split("-", 1)
+                            for n in range(int(a.strip()), int(b.strip()) + 1):
+                                if 1 <= n <= total:
+                                    indices.add(n)
+                        except ValueError:
+                            continue
+                    else:
+                        try:
+                            n = int(part)
+                            if 1 <= n <= total:
+                                indices.add(n)
+                        except ValueError:
+                            continue
+                if not indices:
+                    return _fmt(formatter, "已取消（无效选择）")
+                selected = [changes[i - 1] for i in sorted(indices)]
+                selected_indices = sorted(indices)
+
+            # 4. 显示选中文件并要求最终确认
+            print(f"\n  选中 {len(selected)} 个文件:")
+            for i in selected_indices:
+                c = changes[i - 1]
+                flag = c[:2].strip()
+                path = c[3:].strip()
+                print(f"    [{i:2d}] {icons.get(flag, '•')} {flag} {path}")
+            print()
+            confirm = input("  提交并推送到 GitHub？(y/N) ").strip().lower()
+            if confirm != "y":
+                return _fmt(formatter, "已取消")
+
+            # 5. 逐个 add 选中的文件，然后 commit + push
+            for c in selected:
+                fpath = c[3:].strip()
+                subprocess.run(["git", "add", fpath], capture_output=True, timeout=10)
+            msg = f"auto: sync {len(selected)} files"
+            cm = subprocess.run(
+                ["git", "commit", "-m", msg],
+                capture_output=True, text=True, timeout=10,
+            )
+            push = subprocess.run(
+                ["git", "push"], capture_output=True, text=True, timeout=60,
+            )
+            output = (cm.stdout + cm.stderr + push.stdout + push.stderr).strip()
+            if push.returncode == 0:
+                return _fmt(formatter, f"✅ 已提交 {len(selected)} 个文件并推送到 GitHub\n{output[:1000]}")
+            else:
+                return _fmt(formatter, f"⚠️ 已提交但推送失败:\n{output[:1000]}")
+        except subprocess.TimeoutExpired:
+            return _fmt(formatter, "⏱️ 操作超时")
+        except Exception as e:
+            return _fmt(formatter, f"❌ 操作失败: {e}")
+
     elif cmd.startswith("/"):
         return _fmt(formatter, f"未知命令: {cmd}。输入 /help 查看可用命令。")
 
@@ -245,6 +341,7 @@ def _help_text(formatter: Any) -> str:
         "━━━ 主动交互 ━━━━━━━━━━━━━━━━━━━━━━━",
         "  /silent   进入静默模式，我不会主动打扰你",
         "  /wake     唤醒我，恢复主动关注",
+        "  /gitpush  查看 Git 变更并推送到 GitHub（需确认）",
         "",
         "━━━ 操作提示 ━━━━━━━━━━━━━━━━━━━━━━━",
         "  Tab 键    命令 / 工具名自动补全",
@@ -1022,6 +1119,17 @@ async def interactive_repl(
                     prompt_text = "\n>>> "
                 user_input = input(prompt_text).strip()
             except (EOFError, KeyboardInterrupt):
+                # Ctrl+C 在输入阶段：取消当前输入，不退出程序
+                # 连续按两次则退出
+                if _proactive is not None:
+                    cnt = getattr(_proactive, '_interrupt_count', 0) + 1
+                    _proactive._interrupt_count = cnt
+                    if cnt >= 2:
+                        print("\n[系统] 再见！")
+                        break
+                    print("\n[系统] 按两次 Ctrl+C 退出，继续输入即可")
+                    continue
+                # 没有 proactive 引擎时的兜底
                 print("\n[系统] 再见！")
                 break
 
@@ -1125,9 +1233,14 @@ async def interactive_repl(
                             print(tip)
                     except Exception:
                         pass
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, asyncio.CancelledError):
                 if spinner:
                     spinner.fail("已中断")
+                # 重置中断计数：一次 Ctrl+C 在 asyncio 中可能产生两次中断，
+                # 第一次 CancelledError（思考中），第二次 KeyboardInterrupt（input）
+                if _proactive is not None:
+                    _proactive._interrupt_count = 0
+                # 中断后正常回到 prompt，不退出循环
             except Exception as e:
                 if spinner:
                     spinner.stop()

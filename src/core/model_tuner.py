@@ -77,12 +77,11 @@ def detect_model_capabilities(
             max_output = out
             break
 
-    # 2. 尝试通过 API 探测（Ollama 的 /api/show 端点）
+    # 2. 尝试通过 API 探测（仅对 Ollama 端点，避免无用请求）
     if llm_client:
         try:
             api_base = getattr(llm_client, '_base_url', '')
-            if api_base:
-                # Ollama 的 /api/show 接口
+            if api_base and ("ollama" in api_base.lower() or "11434" in api_base):
                 show_url = api_base.replace('/v1', '').replace('/v1/', '') + '/api/show'
                 import httpx
                 resp = httpx.post(show_url, json={"model": model_name}, timeout=5)

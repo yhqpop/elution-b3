@@ -120,7 +120,8 @@ class TestAdaptReasoningActuallyWorks:
 
     def test_changes_runtime_max_tokens(self, engine, mock_runtime):
         """调用后 runtime.config.max_tokens 应变为新值。"""
-        assert mock_runtime.config.max_tokens == 4096
+        # auto-tune 已根据 qwen 模型将 max_tokens 设为 8192
+        assert mock_runtime.config.max_tokens == 8192
         engine.adapt_reasoning(max_tokens=2048)
         assert mock_runtime.config.max_tokens == 2048
 

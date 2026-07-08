@@ -176,7 +176,7 @@ class EvolutionConfig:
 
     # 模型参数
     temperature_range: Tuple[float, float] = (0.0, 2.0)
-    max_tokens_range: Tuple[int, int] = (256, 8192)
+    max_tokens_range: Tuple[int, int] = (512, 32768)
 
     # === 新进化系统配置 ===
 
@@ -321,6 +321,38 @@ class EvolutionEngine:
             self.config.test_generation_enabled,
             self.config.evolutionary_optimization_enabled,
         )
+
+        # 启动时自动检测模型能力并调优配置
+        if self.llm and not getattr(self, '_auto_tuned', False):
+            try:
+                self._auto_tuned = True
+                model_name = (getattr(self.llm, '_model', '') or
+                              getattr(self.llm, 'model_name', '') or '')
+                if model_name:
+                    from .model_tuner import detect_model_capabilities
+                    caps = detect_model_capabilities(model_name, llm_client=self.llm)
+                    ctx = caps.get('context_window', 0)
+                    out = caps.get('max_output', 0)
+                    if ctx > 0:
+                        logger.info("Auto-tune: detected %s context=%s output=%s",
+                                    caps.get('model_family', '?'), ctx, out)
+                        # 调整 max_tokens：不超过模型输出上限
+                        if hasattr(self.config, 'max_tokens_range'):
+                            old_max = self.config.max_tokens_range[1]
+                            new_max = min(out or 16384, 32768)
+                            if new_max > old_max:
+                                self.config.max_tokens_range = (
+                                    self.config.max_tokens_range[0], new_max
+                                )
+                                logger.info("Auto-tune: max_tokens_range → %d", new_max)
+                        # 应用到 runtime
+                        if self.runtime and hasattr(self.runtime, 'config'):
+                            rc = self.runtime.config
+                            if hasattr(rc, 'max_tokens') and out > 0:
+                                rc.max_tokens = min(out, 32768)
+                                logger.info("Auto-tune: runtime max_tokens → %d", rc.max_tokens)
+            except Exception as e:
+                logger.debug("Auto-tune skipped: %s", e)
 
         # 如果配置了 auto_evolve，启动后台循环
         if self.config.auto_evolve:
@@ -630,17 +662,17 @@ class EvolutionEngine:
                         "rolled_back": True,
                     }
 
-                # AST 级安全验证（使用 SelfCodeModifier 的危险模式检测）
-                _modifier = None
+                # AST 级安全验证（使用 CodeDiffVerifier 的危险模式检测）
+                _verifier = None
                 try:
-                    from .self_code_modifier import SelfCodeModifier
-                    _modifier = SelfCodeModifier(elution_root=str(self.elution_root))
+                    from .self_code_modifier import CodeDiffVerifier
+                    _verifier = CodeDiffVerifier(elution_root=self.elution_root)
                 except Exception:
                     pass  # self_code_modifier not available — skip AST safety check
 
-                if _modifier is not None:
+                if _verifier is not None:
                     try:
-                        _danger = _modifier.verify_single_file(path)
+                        _danger = _verifier.verify_single_file(path)
                         if _danger.is_dangerous:
                             if backup_path and _danger.dangerous_patterns:
                                 subprocess.run(

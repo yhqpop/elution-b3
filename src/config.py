@@ -23,12 +23,12 @@
     max_turns: 10
     context_length: 131072
     temperature: 0.7
-    max_tokens: 4096
+    max_tokens: 16384
   compression:
     enabled: true
     threshold: 0.7
     protect_last_n: 10
-    summary_length: 4096
+    summary_length: 8192
   memory:
     db_path: "~/.elution/memory.db"
     max_results: 5
@@ -69,14 +69,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "max_turns": 10,
         "context_length": 131072,
         "temperature": 0.7,
-        "max_tokens": 4096,
+        "max_tokens": 16384,
         "timeout": 120,
     },
     "compression": {
         "enabled": True,
         "threshold": 0.7,
         "protect_last_n": 10,
-        "summary_length": 4096,
+        "summary_length": 8192,
     },
     "memory": {
         "db_path": "~/.elution/memory.db",
@@ -95,7 +95,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "backup_before_modify": True,
         "max_backup_count": 50,
         "temperature_range": [0.0, 2.0],
-        "max_tokens_range": [256, 8192],
+        "max_tokens_range": [512, 32768],
         "elution_root": "",
     },
     "feedback_loop": {
@@ -418,7 +418,7 @@ class ElutionConfig:
     @property
     def max_tokens(self) -> int:
         """最大输出 token 数。"""
-        return self._config.get("agent", {}).get("max_tokens", 4096)
+        return self._config.get("agent", {}).get("max_tokens", 16384)
 
     @property
     def timeout(self) -> int:

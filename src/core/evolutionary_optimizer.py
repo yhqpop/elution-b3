@@ -13,7 +13,7 @@
 基因编码示例：
   {
     "temperature": 0.7,          # 推理温度
-    "max_tokens": 4096,          # 最大输出 token
+    "max_tokens": 16384,          # 最大输出 token
     "reasoning_mode": "cot",     # 推理模式
     "prompt_template": "...",    # 提示词模板 ID
     "tool_strategy": "balanced", # 工具使用策略
@@ -54,7 +54,7 @@ POPULATION_PATH = ELUTION_DIR / "evolutionary_population.json"
 # 基因定义：{基因名: (最小值, 最大值, 是否连续, 突变步长)}
 GENE_SPACE: Dict[str, Tuple[float, float, bool, float]] = {
     "temperature":          (0.0, 2.0,   True,  0.1),
-    "max_tokens":           (512, 8192,  True,  256),
+    "max_tokens":           (512, 32768,  True,  1024),
     "reasoning_mode":       (0.0, 4.0,   False, 1.0),  # 离散: 0=cot,1=brief,2=step,3=tool,4=direct
     "compression_threshold":(0.3, 1.0,   True,  0.05),
     "context_awareness":    (0.0, 1.0,   True,  0.1),
@@ -659,3 +659,77 @@ def _inject_diversity(self, population, diversity_score):
             random_individual = self._generate_random_individual()
             population.append(random_individual)
     return population
+
+
+
+class DiversityPenaltyCalculator:
+    """
+    Calculates a penalty score for evolution targets that have been modified 
+    too frequently recently, encouraging exploration of other system parts.
+    This helps prevent the evolution engine from getting stuck in a local optimum 
+    by over-modifying a single module (e.g., context_manager).
+    """
+    def __init__(self, recent_history, decay_factor=0.1, max_lookback=10):
+        self.recent_history = recent_history[-max_lookback:] if recent_history else []
+        self.decay_factor = decay_factor
+        
+    def calculate_penalty(self, target_file):
+        """
+        Returns a penalty score between 0 and 1.
+        Higher score means the file has been modified recently often, 
+        so it should be deprioritized in favor of exploration.
+        """
+        count = 0
+        for i, event in enumerate(self.recent_history):
+            target = event.get('target_module', '')
+            # Check exact match or if target_file is contained in the target path
+            if target == target_file or target.endswith(target_file) or target_file in target:
+                # More recent modifications (lower i) have higher weight
+                weight = (1.0 - (i * self.decay_factor))
+                count += weight
+        
+        # Cap penalty at 0.5 to not completely block hot modules if they need critical fixes
+        return min(count * 0.1, 0.5)
+
+
+import math
+import time
+
+class EvolutionDiversityTracker:
+    """
+    Tracks recent evolutions to calculate a diversity penalty.
+    Prevents over-evolving the same module by penalizing recent changes to the same file.
+    """
+    def __init__(self):
+        self.evolution_history = [] 
+
+    def record_evolution(self, file_path):
+        self.evolution_history.append({
+            "timestamp": time.time(),
+            "file_path": file_path
+        })
+        if len(self.evolution_history) > 100:
+            self.evolution_history.pop(0)
+
+    def get_diversity_penalty(self, file_path, decay_rate=0.05, max_penalty=0.6):
+        """
+        Returns a penalty score (0 to 1) for evolving a specific file.
+        Higher penalty means less likely to be chosen.
+        Uses exponential decay based on time since last evolution.
+        """
+        recent_evols = [
+            e for e in self.evolution_history 
+            if e["file_path"] == file_path
+        ]
+        if not recent_evols:
+            return 0.0
+        
+        now = time.time()
+        weighted_score = 0
+        for e in recent_evols:
+            time_diff = now - e["timestamp"]
+            weight = math.exp(-decay_rate * time_diff)
+            weighted_score += weight
+            
+        penalty = min(weighted_score, max_penalty) / max_penalty
+        return penalty

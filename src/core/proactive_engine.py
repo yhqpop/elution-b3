@@ -395,7 +395,7 @@ class ProactiveEngine:
                     priority=0.5,
                     message=f"📝 检测到项目有变动（{'，'.join(msg_parts)}）",
                     options=["查看具体变更", "提交代码", "忽略"],
-                    option_commands={1: "/shell git status", 2: "/shell git add . && git commit -m 'auto'", 3: ""},
+                    option_commands={1: "/shell git status", 2: "/gitpush", 3: ""},
                     category="git",
                     source="git",
                 )

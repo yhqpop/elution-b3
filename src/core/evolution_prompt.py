@@ -704,3 +704,14 @@ def generate_state_adaptive_prompt(health_score, recent_success_rate, generation
     else:
         base += "\nPriority: REFACTORING & MAINTAINABILITY. Improve code quality, add type hints, enhance documentation, and optimize resource usage."
     return base
+
+
+
+# EVOLUTION QUALITY GUIDELINES
+EVOLUTION_QUALITY_INSTRUCTIONS = """
+CRITICAL INSTRUCTIONS FOR EVOLUTION:
+1. SUBSTANTIVE CHANGES ONLY: Do not propose changes that only affect comments, whitespace, or formatting unless they significantly improve readability of complex logic.
+2. LOGIC IMPROVEMENTS: Focus on bug fixes, performance optimizations, error handling, and architectural improvements.
+3. VALIDATION: Before proposing a code change, mentally simulate the execution. Ensure imports are correct and variable names match.
+4. MINIMAL IMPACT: Prefer small, targeted changes over rewriting entire modules. High coherence is preferred over massive refactoring.
+"""

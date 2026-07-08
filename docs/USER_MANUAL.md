@@ -228,7 +228,7 @@ agent:
   max_turns: 5
   context_length: 131072
   temperature: 0.7
-  max_tokens: 4096
+  max_tokens: 16384
 ```
 
 配置文件位置：`~/.elution/config.yaml`

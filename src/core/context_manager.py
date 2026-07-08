@@ -626,3 +626,42 @@ def _score_context_for_pruning(messages: List[Dict[str, Any]]) -> List[Dict[str,
     # Sort by score ascending (lowest relevance first)
     scored_messages.sort(key=lambda x: x['score'])
     return scored_messages
+
+
+# Add context optimization
+# Insert in ContextManager class:
+
+def compress_context(self, context, max_size=None):
+    """Intelligent context compression with priority-based retention"""
+    if max_size is None:
+        max_size = self.max_context_size
+    
+    if len(context) <= max_size:
+        return context
+    
+    # Priority-based compression
+    priority_items = []
+    low_priority_items = []
+    
+    for item in context:
+        if self._is_high_priority(item):
+            priority_items.append(item)
+        else:
+            low_priority_items.append(item)
+    
+    # Keep all high priority, trim low priority
+    available_space = max_size - len(priority_items)
+    if available_space <= 0:
+        return priority_items[:max_size]
+    
+    # Keep most recent low priority items that fit
+    keep_count = min(len(low_priority_items), available_space)
+    kept_low_priority = low_priority_items[-keep_count:]
+    
+    return priority_items + kept_low_priority
+
+def _is_high_priority(self, item):
+    """Determine if context item is high priority"""
+    # High priority: system prompts, recent interactions, evolution results
+    priority_keywords = ['system', 'evolution', 'security', 'error', 'result']
+    return any(keyword in str(item).lower() for keyword in priority_keywords)

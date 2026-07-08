@@ -13,6 +13,71 @@ from pathlib import Path
 CONFIG_DIR = Path.home() / ".elution"
 CONFIG_PATH = CONFIG_DIR / "config.yaml"
 
+# 各 provider 的推荐模型列表（最后一项始终是"自定义"）
+PROVIDER_MODELS = {
+    "ollama": [
+        ("qwen3.6-27b",     "Qwen3.6-27B (推荐, 128K 上下文)"),
+        ("qwen3-235b",      "Qwen3-235B-A22B (MoE, 128K)"),
+        ("qwen3-30b",       "Qwen3-30B (128K)"),
+        ("qwen3-14b",       "Qwen3-14B (128K)"),
+        ("qwen2.5-14b",     "Qwen2.5-14B (稳定版)"),
+        ("qwen2.5-7b",      "Qwen2.5-7B (轻量)"),
+        ("llama3.1-70b",    "Llama 3.1-70B"),
+        ("llama3.1-8b",     "Llama 3.1-8B"),
+        ("deepseek-r1-70b", "DeepSeek-R1-70B"),
+        ("deepseek-r1-32b", "DeepSeek-R1-32B"),
+        ("deepseek-r1-14b", "DeepSeek-R1-14B"),
+        ("mistral-7b",      "Mistral-7B"),
+    ],
+    "openai": [
+        ("gpt-4o",              "GPT-4o (推荐)"),
+        ("gpt-4o-mini",         "GPT-4o-mini (高速)"),
+        ("gpt-4-turbo",         "GPT-4 Turbo"),
+        ("gpt-3.5-turbo",       "GPT-3.5 Turbo"),
+        ("o1-preview",          "o1-preview"),
+        ("o1-mini",             "o1-mini"),
+    ],
+    "openrouter": [
+        ("anthropic/claude-sonnet-4",       "Claude Sonnet 4 (推荐)"),
+        ("anthropic/claude-3.5-sonnet",     "Claude 3.5 Sonnet"),
+        ("anthropic/claude-3-opus",         "Claude 3 Opus"),
+        ("google/gemini-2.0-flash-001",     "Gemini 2.0 Flash"),
+        ("google/gemini-2.0-pro-001",       "Gemini 2.0 Pro"),
+        ("deepseek/deepseek-r1",            "DeepSeek R1"),
+        ("qwen/qwen-2.5-72b-instruct",      "Qwen 2.5 72B"),
+    ],
+    "其他": [
+        ("qwen3.6-27b",     "Qwen3.6-27B (推荐本地)"),
+        ("qwen3-235b",      "Qwen3-235B-A22B"),
+        ("llama3.1-8b",     "Llama 3.1-8B"),
+        ("deepseek-r1-14b", "DeepSeek-R1-14B"),
+    ],
+}
+
+
+def select_model(provider_name: str, provider_label: str) -> str:
+    """显示模型选择列表，返回选中的模型名。"""
+    models = PROVIDER_MODELS.get(provider_name, PROVIDER_MODELS.get("其他", []))
+    
+    print(f"\n选择 {provider_label} 模型:")
+    for i, (name, desc) in enumerate(models, 1):
+        print(f"  {i:2d}) {desc}")
+    print(f"  {len(models)+1:2d}) 自定义（手动输入模型名称）")
+    
+    choice = input(f"\n请选择 [1-{len(models)+1}] (默认 1): ").strip()
+    
+    if choice == "" or not choice.isdigit():
+        return models[0][0]
+    
+    idx = int(choice)
+    if 1 <= idx <= len(models):
+        return models[idx - 1][0]
+    
+    # 自定义
+    custom = input("  输入模型名称: ").strip()
+    return custom or models[0][0]
+
+
 def main():
     print("=" * 50)
     print("  Elution 配置助手")
@@ -23,22 +88,19 @@ def main():
 
     # 选择 provider
     print("选择 LLM 提供商:")
-    print("  1) Ollama（本地模型，默认）")
+    print("  1) Ollama（本地模型，推荐）")
     print("  2) OpenAI")
     print("  3) OpenRouter")
-    print("  4) 其他 OpenAI 兼容 API")
+    print("  4) 其他 OpenAI 兼容 API（自定义本地模型）")
     choice = input("请选择 [1/2/3/4] (默认 1): ").strip() or "1"
 
-    providers = {
-        "1": {"name": "ollama", "label": "Ollama"},
-        "2": {"name": "openai", "label": "OpenAI"},
-        "3": {"name": "openrouter", "label": "OpenRouter"},
-        "4": {"name": "ollama", "label": "自定义"},
+    provider_map = {
+        "1": ("ollama", "Ollama"),
+        "2": ("openai", "OpenAI"),
+        "3": ("openrouter", "OpenRouter"),
+        "4": ("ollama", "自定义"),
     }
-
-    provider_info = providers.get(choice, providers["1"])
-    provider_name = provider_info["name"]
-    provider_label = provider_info["label"]
+    provider_name, provider_label = provider_map.get(choice, provider_map["1"])
 
     print(f"\n--- {provider_label} 配置 ---")
 
@@ -52,20 +114,13 @@ def main():
     url_hint = f"API 地址 (回车使用默认: {default_url})"
     base_url = input(f"  {url_hint}: ").strip() or default_url
 
-    # model
-    default_models = {
-        "ollama": "qwen2.5:14b",
-        "openai": "gpt-4o",
-        "openrouter": "anthropic/claude-sonnet-4",
-    }
-    default_model = default_models.get(provider_name, "qwen2.5:14b")
-    model_hint = f"模型名称 (回车使用默认: {default_model})"
-    model = input(f"  {model_hint}: ").strip() or default_model
+    # 模型选择
+    model = select_model(provider_name, provider_label)
 
     # api_key
     api_key = ""
-    if provider_name != "ollama":
-        api_key = input("  API 密钥: ").strip()
+    if provider_name != "ollama" or choice == "4":
+        api_key = input("  API 密钥 (无则回车跳过): ").strip()
 
     # 生成配置
     config = f"""# Elution 配置文件
@@ -82,9 +137,9 @@ providers:
 
 agent:
   max_turns: 5
-  context_length: 131072
+  context_length: {131072 if 'qwen3' in model.lower() or '128k' in base_url.lower() or '131072' in base_url else 131072}
   temperature: 0.7
-  max_tokens: 4096
+  max_tokens: 16384
 
 compression:
   enabled: true
@@ -99,13 +154,14 @@ compression:
     print("=" * 50)
     print("  配置已保存到:", CONFIG_PATH)
     print()
+    print(f"  提供商: {provider_label}")
+    print(f"  模型:   {model}")
+    print()
     print("  现在只需运行:")
     print()
     print(f"    python3 main.py")
     print()
     print("  进入 REPL 后运行 /fullauto 一键开始自我进化")
-    print()
-    print("  运行 /tune 可随时重新探测模型能力")
     print("=" * 50)
 
 
