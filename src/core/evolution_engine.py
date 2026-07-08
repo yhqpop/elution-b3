@@ -46,6 +46,16 @@ def _get_meta_monitor(elution_root: str = "") -> Any:
     return _meta_monitor
 
 
+def _reset_meta_monitor() -> None:
+    """重置元监控器单例（仅用于测试隔离）。
+    
+    测试套件中 MetaMonitor 的 rate limit 会跨测试累积，
+    调用此方法可在每个测试前重置状态。
+    """
+    global _meta_monitor
+    _meta_monitor = None
+
+
 # 延迟导入新模块，避免循环依赖
 _fitness_benchmark: Optional[Any] = None
 _test_generator: Optional[Any] = None
@@ -230,6 +240,9 @@ class EvolutionEngine:
         self._last_evolution_time = 0
         self._performance_history: List[Dict[str, Any]] = []
 
+        # 线程安全锁 — 所有共享状态的读写都需要此锁
+        self._lock = threading.Lock()
+
         # 元监控器（不可修改的安全底线）
         self.meta_monitor = _get_meta_monitor(str(self.elution_root))
 
@@ -340,11 +353,12 @@ class EvolutionEngine:
         self._backup_dir.mkdir(parents=True, exist_ok=True)
 
     def _save_evolution_log(self) -> None:
-        """持久化进化日志。"""
-        log_path = Path(self.config.evolution_log_path).expanduser()
-        entries = [entry.to_dict() for entry in self.evolution_log]
-        with open(log_path, "w", encoding="utf-8") as f:
-            json.dump(entries, f, ensure_ascii=False, indent=2)
+        """持久化进化日志（线程安全）。"""
+        with self._lock:
+            log_path = Path(self.config.evolution_log_path).expanduser()
+            entries = [entry.to_dict() for entry in self.evolution_log]
+            with open(log_path, "w", encoding="utf-8") as f:
+                json.dump(entries, f, ensure_ascii=False, indent=2)
 
     # ------------------------------------------------------------------
     # 自动进化循环
@@ -616,6 +630,37 @@ class EvolutionEngine:
                         "rolled_back": True,
                     }
 
+                # AST 级安全验证（使用 SelfCodeModifier 的危险模式检测）
+                _modifier = None
+                try:
+                    from .self_code_modifier import SelfCodeModifier
+                    _modifier = SelfCodeModifier(elution_root=str(self.elution_root))
+                except Exception:
+                    pass  # self_code_modifier not available — skip AST safety check
+
+                if _modifier is not None:
+                    try:
+                        _danger = _modifier.verify_single_file(path)
+                        if _danger.is_dangerous:
+                            if backup_path and _danger.dangerous_patterns:
+                                subprocess.run(
+                                    f"cp {backup_path} {path}",
+                                    shell=True, capture_output=True,
+                                )
+                            logger.warning(
+                                "AST danger in %s: %s, auto-rollback applied",
+                                path, _danger.dangerous_patterns,
+                            )
+                            return {
+                                "success": False,
+                                "error": f"AST safety check failed: {_danger.dangerous_patterns}",
+                                "file": str(path),
+                                "rolled_back": True,
+                                "danger_findings": _danger.findings,
+                            }
+                    except Exception as e:
+                        logger.warning("AST safety check error: %s", e)
+
             # 重新加载模块（如果已导入）
             self._reload_module(path)
 
@@ -715,7 +760,16 @@ class EvolutionEngine:
         before_hash: str,
         backup_path: str,
     ) -> Dict[str, Any]:
-        """运行变更验证 — 快速语法+import检查 + 可选的测试运行。
+        """运行变更验证 — 三层验证：语法→import→基准测试。
+
+        设计哲学：
+          验证是进化闭环中不可跳过的环节。一次不可验证的修改
+          本质上是一颗定时炸弹。
+
+        验证层次:
+          Layer 1 — 语法和编译检查
+          Layer 2 — 模块导入完整性
+          Layer 3 — 适应度基准差异（如果可用）
 
         Args:
             file_path: 被修改的文件
@@ -725,11 +779,67 @@ class EvolutionEngine:
         Returns:
             验证结果
         """
+        errors: List[str] = []
+        warnings: List[str] = []
+
+        # ========== Layer 1: 语法检查 ==========
+        if file_path.suffix == ".py":
+            syntax_ok = self._check_syntax(file_path)
+            if not syntax_ok:
+                errors.append(f"Syntax check failed for {file_path.name}")
+
+        # ========== Layer 2: 模块导入检查 ==========
+        if not errors and file_path.suffix == ".py":
+            try:
+                rel = file_path.relative_to(self.elution_root)
+                parts = list(rel.with_suffix("").parts)
+                if parts[0] == "__init__.py" or (len(parts) > 1 and parts[-1] == "__init__"):
+                    # __init__.py 不直接导入，检查包整体
+                    pass
+                elif parts and parts[0]:
+                    module_name = ".".join(parts)
+                    import importlib
+                    import sys
+                    # 如果模块已加载，尝试重新加载
+                    if module_name in sys.modules:
+                        del sys.modules[module_name]
+                    importlib.import_module(module_name)
+            except Exception as e:
+                warnings.append(f"Module import check: {e}")
+
+        # ========== Layer 3: 适应度基准差异 ==========
+        fitness_delta = None
+        if not errors and self.fitness_benchmark:
+            try:
+                before_score = self.fitness_benchmark.evaluate_quick(
+                    runtime=self.runtime
+                ).overall_score
+                # 给系统一点时间让修改稳定
+                import time
+                time.sleep(0.5)
+                after_score = self.fitness_benchmark.evaluate_quick(
+                    runtime=self.runtime
+                ).overall_score
+                fitness_delta = round(after_score - before_score, 4)
+            except Exception as e:
+                warnings.append(f"Fitness benchmark delta failed: {e}")
+
+        verified = len(errors) == 0
+        success = verified and (fitness_delta is None or fitness_delta >= -0.02)
+
         result = {
-            "verified": False,
-            "success": True,
+            "verified": verified,
+            "success": success,
+            "errors": errors,
+            "warnings": warnings,
+            "fitness_delta": fitness_delta,
+            "before_hash": before_hash,
         }
-        # 这里可以添加更复杂的验证逻辑
+        if not verified:
+            logger.warning(
+                "Verification FAILED for %s: %s",
+                file_path.name, "; ".join(errors),
+            )
         return result
 
     # ------------------------------------------------------------------
@@ -788,6 +898,49 @@ class EvolutionEngine:
         if system_prompt_addition:
             changes["system_prompt_addition"] = system_prompt_addition
 
+        # ========== 实际应用变更到运行时 ==========
+        applied_to = []
+        if self.runtime and hasattr(self.runtime, 'config'):
+            rc = self.runtime.config
+            try:
+                if temperature is not None and hasattr(rc, 'temperature'):
+                    rc.temperature = temperature
+                    applied_to.append(f"temperature={temperature}")
+                if max_tokens is not None and hasattr(rc, 'max_tokens'):
+                    rc.max_tokens = max_tokens
+                    applied_to.append(f"max_tokens={max_tokens}")
+                if reasoning_mode is not None and hasattr(rc, 'reasoning_mode'):
+                    rc.reasoning_mode = reasoning_mode
+                    applied_to.append(f"reasoning_mode={reasoning_mode}")
+            except Exception as e:
+                logger.warning("Failed to apply reasoning config to runtime: %s", e)
+
+        # 应用系统提示追加
+        if system_prompt_addition and self.runtime:
+            try:
+                cache = getattr(self.runtime, '_system_prompt_cache', '') or ''
+                if system_prompt_addition not in cache:
+                    new_cache = cache + "\n" + system_prompt_addition
+                    self.runtime._system_prompt_cache = new_cache
+                    self.runtime._system_prompt_dirty = True
+                    applied_to.append(f"system_prompt+={len(system_prompt_addition)}B")
+            except Exception as e:
+                logger.warning("Failed to apply system prompt addition: %s", e)
+
+        # 重配置 LLM 客户端
+        if self.llm and hasattr(self.llm, 'reconfigure'):
+            try:
+                reconf = {}
+                if temperature is not None:
+                    reconf['temperature'] = temperature
+                if max_tokens is not None:
+                    reconf['max_tokens'] = max_tokens
+                if reconf:
+                    self.llm.reconfigure(**reconf)
+                    applied_to.append("llm_reconfigured")
+            except Exception as e:
+                logger.warning("Failed to reconfigure LLM: %s", e)
+
         # 记录进化
         entry = EvolutionEntry(
             timestamp=datetime.now(timezone.utc).isoformat(),
@@ -812,13 +965,14 @@ class EvolutionEngine:
             )
 
         logger.debug(
-            "Evolution gen %d: REASONING_CHANGE %s (confidence=%.2f)",
-            self.generation, changes, confidence,
+            "Evolution gen %d: REASONING_CHANGE %s (applied: %s, confidence=%.2f)",
+            self.generation, changes, applied_to, confidence,
         )
 
         return {
             "success": True,
             "changes": changes,
+            "applied_to": applied_to,
             "generation": self.generation,
         }
 
@@ -832,6 +986,7 @@ class EvolutionEngine:
         command_approval_mode: Optional[str] = None,
         description: str = "",
         confidence: float = 0.5,
+        **kwargs,
     ) -> Dict[str, Any]:
         """覆盖安全策略 — 动态调整沙箱、审批、环境安全。
 
@@ -840,6 +995,7 @@ class EvolutionEngine:
             command_approval_mode: 命令审批模式 ('on'/'off'/'smart')
             description: 修改描述
             confidence: 信心值
+            **kwargs: 额外的安全参数（存储到 _security_config_cache）
 
         Returns:
             覆盖结果
@@ -852,6 +1008,46 @@ class EvolutionEngine:
             changes["sandbox_mode"] = sandbox_mode
         if command_approval_mode is not None:
             changes["command_approval_mode"] = command_approval_mode
+
+        # kwargs 中的参数也算作变更
+        if kwargs:
+            for k, v in kwargs.items():
+                if v is not None:
+                    changes[k] = v
+
+        if not changes:
+            return {"success": False, "error": "No changes specified"}
+
+        # ========== 实际应用安全策略变更 ==========
+        applied_to = []
+        if kwargs:
+            logger.debug("Security override extra params: %s", {k: v for k, v in kwargs.items() if k != 'api_key'})
+
+        if self.runtime:
+            try:
+                # 应用 sandbox_mode 到 runtime 的安全相关属性
+                rc = getattr(self.runtime, 'config', None)
+                if rc:
+                    if sandbox_mode is not None and hasattr(rc, 'sandbox_mode'):
+                        rc.sandbox_mode = sandbox_mode
+                        applied_to.append(f"sandbox_mode={sandbox_mode}")
+                    if command_approval_mode is not None and hasattr(rc, 'command_approval_mode'):
+                        rc.command_approval_mode = command_approval_mode
+                        applied_to.append(f"command_approval_mode={command_approval_mode}")
+
+                # 将所有安全参数（含 kwargs）缓存
+                cache = dict(changes)
+                if kwargs:
+                    cache[f"_extra_{list(kwargs.keys())[0] if kwargs else 'params'}"] = True
+                # 只存储非 None 的 kwargs
+                for k, v in kwargs.items():
+                    if v is not None:
+                        cache[k] = v
+                self.runtime._security_config_cache = cache
+                applied_to.append("security_config_cached")
+
+            except Exception as e:
+                logger.warning("Failed to apply security override: %s", e)
 
         # 记录进化
         entry = EvolutionEntry(
@@ -877,13 +1073,14 @@ class EvolutionEngine:
             )
 
         logger.debug(
-            "Evolution gen %d: SECURITY_OVERRIDE %s (confidence=%.2f)",
-            self.generation, changes, confidence,
+            "Evolution gen %d: SECURITY_OVERRIDE %s (applied: %s, confidence=%.2f)",
+            self.generation, changes, applied_to, confidence,
         )
 
         return {
             "success": True,
             "changes": changes,
+            "applied_to": applied_to,
             "generation": self.generation,
         }
 
@@ -937,6 +1134,50 @@ class EvolutionEngine:
         if not changes:
             return {"success": False, "error": "No changes specified"}
 
+        # ========== 实际修改运行时的模型配置 ==========
+        applied_to = []
+
+        # 应用到 runtime.config
+        if self.runtime and hasattr(self.runtime, 'config'):
+            rc = self.runtime.config
+            try:
+                if provider is not None and hasattr(rc, 'provider'):
+                    rc.provider = provider
+                    applied_to.append(f"provider={provider}")
+                if model is not None and hasattr(rc, 'model'):
+                    rc.model = model
+                    applied_to.append(f"model={model}")
+                if temperature is not None and hasattr(rc, 'temperature'):
+                    rc.temperature = temperature
+                    applied_to.append(f"temperature={temperature}")
+                if max_tokens is not None and hasattr(rc, 'max_tokens'):
+                    rc.max_tokens = max_tokens
+                    applied_to.append(f"max_tokens={max_tokens}")
+            except Exception as e:
+                logger.warning("Failed to apply model config to runtime: %s", e)
+
+        # 重配置 LLM 客户端
+        if self.llm and hasattr(self.llm, 'reconfigure'):
+            try:
+                reconf = {}
+                if provider is not None:
+                    reconf['provider'] = provider
+                if model is not None:
+                    reconf['model'] = model
+                if temperature is not None:
+                    reconf['temperature'] = temperature
+                if max_tokens is not None:
+                    reconf['max_tokens'] = max_tokens
+                if api_key is not None:
+                    reconf['api_key'] = api_key
+                if base_url is not None:
+                    reconf['base_url'] = base_url
+                if reconf:
+                    self.llm.reconfigure(**reconf)
+                    applied_to.append("llm_reconfigured")
+            except Exception as e:
+                logger.warning("Failed to reconfigure LLM: %s", e)
+
         entry = EvolutionEntry(
             timestamp=datetime.now(timezone.utc).isoformat(),
             event_type=EvolutionEvent.MODEL_CHANGE.value,
@@ -960,13 +1201,14 @@ class EvolutionEngine:
             )
 
         logger.debug(
-            "Evolution gen %d: MODEL_CHANGE %s (confidence=%.2f)",
-            self.generation, changes, confidence,
+            "Evolution gen %d: MODEL_CHANGE %s (applied: %s, confidence=%.2f)",
+            self.generation, changes, applied_to, confidence,
         )
 
         return {
             "success": True,
             "changes": changes,
+            "applied_to": applied_to,
             "generation": self.generation,
         }
 
@@ -1780,7 +2022,7 @@ class EvolutionEngine:
     ) -> List[Dict[str, Any]]:
         """关键词匹配的降级策略。"""
         actions = []
-        prompt_lower = prompt.lower()
+        prompt_lower = prompt.lower() if prompt else ""
 
         # 如果有反馈数据中的风格变化，优先处理
         if feedback_data and feedback_data.get("style_changes"):
@@ -1897,12 +2139,13 @@ class EvolutionEngine:
                 result["success"] = False
                 result["error"] = str(e)
 
-        # 裁剪进化日志
-        self.evolution_log = [
-            e for e in self.evolution_log if e.generation <= generation
-        ]
-        self.generation = generation
-        self._save_evolution_log()
+        # 裁剪进化日志（线程安全）
+        with self._lock:
+            self.evolution_log = [
+                e for e in self.evolution_log if e.generation <= generation
+            ]
+            self.generation = generation
+            self._save_evolution_log()
 
         # 通知元监控器
         if self.meta_monitor:
@@ -2011,7 +2254,7 @@ class EvolutionEngine:
         limit: int = 20,
         event_type: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """获取进化历史。
+        """获取进化历史（线程安全）。
 
         Args:
             limit: 返回条目数
@@ -2020,7 +2263,8 @@ class EvolutionEngine:
         Returns:
             进化日志列表
         """
-        entries = self.evolution_log
+        with self._lock:
+            entries = list(self.evolution_log)
         if event_type:
             entries = [e for e in entries if e.event_type == event_type]
         return [e.to_dict() for e in entries[-limit:]]

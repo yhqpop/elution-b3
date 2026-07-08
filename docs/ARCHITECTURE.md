@@ -11,21 +11,33 @@ AgentRuntime
   └── 记忆管理      — SQLite 持久化 + RAG 检索
 
 EvolutionEngine
-  ├── CodeEvolution      — AST 级遗传进化
-  ├── EvolutionaryOptimizer — 参数遗传优化
-  ├── FitnessBenchmark   — 代码健康度基准
-  ├── TaskBenchmark      — 任务能力基准
-  ├── TestGenerator      — 自动测试生成
-  ├── MetaMonitor        — 安全网（不可修改）
-  ├── BackgroundEvolution — 后台 LLM 驱动进化
-  └── ModelTuner          — 模型能力探测与参数调优
+  ├── CodeEvolution          — AST 级遗传进化
+  ├── EvolutionaryOptimizer  — 参数遗传优化
+  ├── FitnessBenchmark       — 代码健康度基准
+  ├── TaskBenchmark          — 任务能力基准
+  ├── TestGenerator          — 自动测试生成
+  ├── MetaMonitor            — 安全网（不可修改）
+  ├── BackgroundEvolution    — 后台 LLM 驱动进化
+  └── ModelTuner             — 模型能力探测与参数调优
+
+ProactiveEngine
+  ├── 进化完成触发(0.9)       — 后台进化有结果时主动汇报
+  ├── 健康度变化触发(0.8)     — 健康度下降时告警
+  ├── 洞察队列触发(0.7)       — 有积压进化洞察时提醒
+  ├── Git 变更触发(0.5)       — 检测到未提交变更时提醒
+  ├── 环境状态触发(0.4)       — 磁盘空间不足时提醒
+  ├── 空闲提醒(0.2)           — 长时间无输入时自然问候
+  └── LLM 选项注册            — 解析回复中的 [1][2] 供序号选择
 
 REPL（交互式命令行）
-  ├── 15+ / 命令
+  ├── 20+ / 命令
   ├── Tab 补全
   ├── 工具调用实时显示
   ├── 主动建议系统
-  └── 自然呼吸延迟
+  ├── 自然呼吸延迟
+  ├── 主动引擎检查 — 显示 >>> 前检测 ProactiveEngine
+  ├── 序号选择拦截 — 输入 1/2/3 映射为命令或 LLM 输入
+  └── 静默/唤醒    — /silent 暂停主动，/wake 恢复
 ```
 
 ## 进化子系统
@@ -65,17 +77,40 @@ REPL（交互式命令行）
 
 对话后分析上下文，7 种触发模式：遇错误、问方法、提性能、问概念、完成任务、进化相关、长期无建议
 
+### 主动交互 (`proactive_engine.py`)
+
+6 层触发器 + LLM 选项注册，优先级排序，冷却控制，静默模式。
+
+```
+ProactiveEngine.check()
+  ├── 静默模式? → 返回 None
+  ├── 冷却中?   → 返回 None
+  ├── 频率限制? → 返回 None
+  ├── 遍历 6 个触发器 → 选最高优先级
+  ├── 去重检查  → 重复则不展示
+  ├── 存储事件  → 供序号选择
+  └── 返回事件  → REPL 显示
+```
+
 ## 安全体系
 
 ```
-变异 → AST 语法检查 → py_compile → pytest → FitnessBenchmark
+代码修改 →  AST 语法检查 → SelfCodeModifier 危险模式检测
+        → 模块导入检查 → FitnessBenchmark 差分
                                               ↓
-                                        适应度 ≥ 原版？ → 加入种群
+                                        适应度 ≥ 原版？ → 保留
                                               ↓ (否)
                                         自动回滚
 ```
 
 **不可修改的安全网**：meta_monitor / security_override / evolution_engine / self_code_modifier / code_evolution 等 13 个模块
+
+**验证系统**：`_run_verification()` 三层流水线：
+1. Layer 1 — 语法和编译检查（py_compile）
+2. Layer 2 — 模块导入完整性检查
+3. Layer 3 — 适应度基准差分（可用时）
+
+**线程安全**：所有共享状态通过 `threading.Lock` 保护
 
 ## 数据持久化
 

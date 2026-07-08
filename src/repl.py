@@ -152,6 +152,47 @@ def handle_command(
     elif cmd == "/tune":
         return _cmd_tune(controller, formatter)
 
+    # ---- 静默模式 ----
+    elif cmd == "/silent":
+        try:
+            from src.core.proactive_engine import ProactiveEngine
+            if ProactiveEngine._current_instance:
+                ProactiveEngine._current_instance.set_silent(True)
+                return _fmt(formatter, "已进入静默模式，我不会主动打扰你了。输入 /wake 唤醒我。")
+            return _fmt(formatter, "主动引擎未启动。")
+        except Exception as e:
+            return _fmt(formatter, f"静默模式设置失败: {e}")
+
+    elif cmd == "/wake":
+        try:
+            from src.core.proactive_engine import ProactiveEngine
+            if ProactiveEngine._current_instance:
+                was_silent = ProactiveEngine._current_instance.is_silent()
+                ProactiveEngine._current_instance.set_silent(False)
+                if was_silent:
+                    return _fmt(formatter, "已唤醒！我会继续主动关注项目状态 😊")
+                return _fmt(formatter, "我本来就是醒着的 😊")
+            return _fmt(formatter, "主动引擎未启动。")
+        except Exception as e:
+            return _fmt(formatter, f"唤醒失败: {e}")
+
+    # ---- /shell：执行 shell 命令并显示结果 ----
+    elif cmd.startswith("/shell "):
+        import subprocess
+        shell_cmd = cmd[7:]
+        try:
+            result = subprocess.run(
+                shell_cmd, shell=True, capture_output=True, text=True, timeout=30
+            )
+            output = result.stdout + result.stderr
+            if len(output) > 2000:
+                output = output[:2000] + "\n...（输出已截断）"
+            return _fmt(formatter, f"$ {shell_cmd}\n{output}")
+        except subprocess.TimeoutExpired:
+            return _fmt(formatter, f"$ {shell_cmd}\n命令超时（30秒）")
+        except Exception as e:
+            return _fmt(formatter, f"$ {shell_cmd}\n执行失败: {e}")
+
     elif cmd.startswith("/"):
         return _fmt(formatter, f"未知命令: {cmd}。输入 /help 查看可用命令。")
 
@@ -200,6 +241,10 @@ def _help_text(formatter: Any) -> str:
         "  /tune     探测模型能力并自动调优配置参数",
         "  /rollback 回滚最近一次进化修改",
         "  /reflect  让系统自我反思",
+        "",
+        "━━━ 主动交互 ━━━━━━━━━━━━━━━━━━━━━━━",
+        "  /silent   进入静默模式，我不会主动打扰你",
+        "  /wake     唤醒我，恢复主动关注",
         "",
         "━━━ 操作提示 ━━━━━━━━━━━━━━━━━━━━━━━",
         "  Tab 键    命令 / 工具名自动补全",
@@ -907,6 +952,20 @@ async def interactive_repl(
         spinner = Spinner(message="思考中", disabled=ac.disabled)
         formatter = OutputFormatter(use_color=not ac.disabled)
 
+        # 主动引擎 — 让 Elution 主动发起对话
+        try:
+            if controller and hasattr(controller, '_evolution'):
+                from src.core.proactive_engine import ProactiveEngine
+                evo = getattr(controller, '_evolution', None)
+                _proactive = ProactiveEngine(
+                    evolution_engine=evo,
+                    cooldown=30.0,  # 两次主动提醒间至少间隔 30 秒
+                )
+            else:
+                _proactive = None
+        except Exception:
+            _proactive = None
+
         # 状态栏
         model_name = getattr(agent_loop.llm, "model_name", None) or "unknown"
         context_length = agent_loop.context_length
@@ -941,6 +1000,21 @@ async def interactive_repl(
 
     try:
         while True:
+            # 主动检查：在显示 >>> 之前看看有没有值得说的事
+            if enhanced and ac and _proactive is not None:
+                try:
+                    event = _proactive.check()
+                    if event:
+                        print()
+                        if hasattr(ac, 'dim'):
+                            print(ac.dim("╌" * 30))
+                        msg = _proactive.format_event(event, ansi_color=ac if enhanced else None)
+                        print(msg)
+                        if hasattr(ac, 'dim'):
+                            print(ac.dim("╌" * 30))
+                except Exception:
+                    pass
+
             try:
                 if enhanced and ac:
                     prompt_text = ac.cyan(ac.bold("\n>>> "))
@@ -951,11 +1025,35 @@ async def interactive_repl(
                 print("\n[系统] 再见！")
                 break
 
+            # 通知主动引擎有用户输入
+            if _proactive is not None:
+                _proactive.on_user_input()
+
             if not user_input:
                 continue
 
             if history:
                 history.add(user_input)
+
+            # 序号选择 — 检查是否在回应主动引擎的选项
+            if _proactive is not None and user_input.isdigit():
+                cmd = _proactive.handle_selection(int(user_input))
+                if cmd:
+                    if cmd.startswith("/"):
+                        # 选项对应的是内置命令
+                        result = handle_command(
+                            cmd, agent_loop, formatter, controller=controller
+                        )
+                        if result is None:
+                            break
+                        print(result)
+                        continue
+                    elif cmd:
+                        # 选项对应的是一个文本回复（如"随便聊聊"）
+                        user_input = cmd
+                    # 空字符串 = 忽略，继续正常流程
+                    elif not cmd:
+                        continue
 
             # 命令处理 — 将 controller 传给 handle_command
             if user_input.startswith("/"):
@@ -1009,6 +1107,13 @@ async def interactive_repl(
                         print(formatter.assistant_message(response))
                     else:
                         print(response)
+
+                    # === 注册 LLM 回复中的选项（如 "[1] ...\n[2] ..."）===
+                    if _proactive is not None:
+                        try:
+                            _proactive.register_llm_options(response)
+                        except Exception:
+                            pass
 
                     # === 主动建议 ===
                     try:

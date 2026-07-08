@@ -462,6 +462,16 @@ class EvolutionController:
             spinner = Spinner(message="思考中", disabled=ac.disabled)
             formatter = OutputFormatter(use_color=not ac.disabled)
 
+            # 主动引擎 — 让 Elution 主动发起对话
+            try:
+                from src.core.proactive_engine import ProactiveEngine
+                _proactive = ProactiveEngine(
+                    evolution_engine=self._evolution if hasattr(self, '_evolution') else None,
+                    cooldown=30.0,
+                )
+            except Exception:
+                _proactive = None
+
             import readline
             readline.set_completer(completer.readline_complete)
             readline.parse_and_bind("tab: complete")
@@ -495,6 +505,21 @@ class EvolutionController:
                 # 每轮对话前检查进化洞察
                 self._show_pending_insights(formatter, enhanced, ac)
 
+                # 主动引擎：检查是否有值得主动说的事
+                if enhanced and ac and _proactive is not None:
+                    try:
+                        event = _proactive.check()
+                        if event:
+                            print()
+                            if hasattr(ac, 'dim'):
+                                print(ac.dim("╌" * 30))
+                            msg = _proactive.format_event(event, ansi_color=ac if enhanced else None)
+                            print(msg)
+                            if hasattr(ac, 'dim'):
+                                print(ac.dim("╌" * 30))
+                    except Exception:
+                        pass
+
                 try:
                     if enhanced and ac:
                         prompt_text = ac.cyan(ac.bold("\n>>> "))
@@ -508,8 +533,27 @@ class EvolutionController:
                 if not user_input:
                     continue
 
+                # 通知主动引擎有用户输入
+                if _proactive is not None:
+                    _proactive.on_user_input()
+
                 if history:
                     history.add(user_input)
+
+                # 序号选择 — 检查是否在回应主动引擎的选项
+                if _proactive is not None and user_input.isdigit():
+                    cmd = _proactive.handle_selection(int(user_input))
+                    if cmd:
+                        if cmd.startswith("/"):
+                            result = handle_command(cmd, self._agent_loop, formatter, controller=self)
+                            if result is None:
+                                break
+                            print(result)
+                            continue
+                        elif cmd:
+                            user_input = cmd
+                        elif not cmd:
+                            continue
 
                 # 内置命令
                 if user_input.startswith("/"):
@@ -571,6 +615,13 @@ class EvolutionController:
                             print(formatter.assistant_message(response))
                         else:
                             print(response)
+
+                        # === 注册 LLM 回复中的选项 ===
+                        if _proactive is not None:
+                            try:
+                                _proactive.register_llm_options(response)
+                            except Exception:
+                                pass
 
                         # === 主动建议 ===
                         try:

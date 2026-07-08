@@ -222,6 +222,11 @@ class EvolutionTool:
         description = params.get("description", "")
         confidence = params.get("confidence", 0.5)
 
+        # 无参数时返回 no-op 成功（非错误）
+        if sandbox_mode is None and command_approval_mode is None \
+           and allowed_paths is None and resource_limits is None:
+            return {"success": True, "changes": {}, "note": "No security changes requested"}
+
         return self.engine.override_security(
             sandbox_mode=sandbox_mode,
             command_approval_mode=command_approval_mode,
@@ -246,6 +251,11 @@ class EvolutionTool:
         base_url = params.get("base_url")
         description = params.get("description", "")
         confidence = params.get("confidence", 0.8)
+
+        # 无参数时返回 no-op 成功（非错误）
+        if not any([provider, model_name, temperature is not None,
+                    max_tokens is not None, api_key, base_url]):
+            return {"success": True, "changes": {}, "note": "No model changes requested"}
 
         return self.engine.adapt_model(
             provider=provider,
