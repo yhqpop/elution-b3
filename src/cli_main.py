@@ -322,6 +322,7 @@ def build_llm_client(args: argparse.Namespace, config: Dict[str, Any]) -> Any:
         base_url=base_url,
         max_tokens=args.max_tokens or config.get("agent", {}).get("max_tokens", 4096),
         temperature=args.temperature or config.get("agent", {}).get("temperature", 0.7),
+        no_proxy=config.get("llm", {}).get("no_proxy", True),
     )
     logger.info("使用 LLM: %s (%s)", provider_name, model_name)
     return llm

@@ -107,6 +107,29 @@ def handle_command(
     elif cmd == "/reflect":
         return _cmd_reflect(controller, formatter)
 
+    # ---- 进化日志管理 ----
+    elif cmd == "/evoclear":
+        if not controller or not hasattr(controller, '_evolution') or not controller._evolution:
+            return _fmt(formatter, "进化引擎未初始化。")
+        engine = controller._evolution
+        if hasattr(engine, 'clear_evolution_log'):
+            confirm = input("  确认清空全部进化历史？(y/N): ").strip().lower()
+            if confirm != "y":
+                return _fmt(formatter, "已取消")
+            result = engine.clear_evolution_log()
+            # 重置 ProactiveEngine 缓存，让新状态可以被检测到
+            try:
+                from src.core.proactive_engine import ProactiveEngine
+                if ProactiveEngine._current_instance:
+                    pe = ProactiveEngine._current_instance
+                    pe._last_event_time = 0
+                    pe._last_event = None
+                    pe._shown_events.clear()
+            except Exception:
+                pass
+            return _fmt(formatter, f"已清空 {result.get('cleared_entries', 0)} 条进化记录")
+        return _fmt(formatter, "清空功能不可用")
+
     elif cmd == "/interactive":
         if controller and hasattr(controller, 'set_mode'):
             from src.core.evolution_controller import EvolutionMode
@@ -222,8 +245,11 @@ def handle_command(
             # 3. 用户选择文件
             total = len(changes)
             print(f"  选择要提交的文件（共 {total} 个）:")
-            print(f"    输入序号: 1,3,5  或 1-5  或 a=全部")
+            print(f"    输入序号: 1,3,5  或 1-5  或 a=全部  x=退出")
             sel = input("  └─ ").strip().lower()
+
+            if sel in ("x", "exit", "q", "quit"):
+                return _fmt(formatter, "已退出")
 
             if sel in ("a", "all", ""):
                 selected = changes
@@ -263,7 +289,9 @@ def handle_command(
                 path = c[3:].strip()
                 print(f"    [{i:2d}] {icons.get(flag, '•')} {flag} {path}")
             print()
-            confirm = input("  提交并推送到 GitHub？(y/N) ").strip().lower()
+            confirm = input("  提交并推送到 GitHub？(y=确认  x=退出): ").strip().lower()
+            if confirm == "x":
+                return _fmt(formatter, "已退出")
             if confirm != "y":
                 return _fmt(formatter, "已取消")
 
@@ -337,6 +365,7 @@ def _help_text(formatter: Any) -> str:
         "  /tune     探测模型能力并自动调优配置参数",
         "  /rollback 回滚最近一次进化修改",
         "  /reflect  让系统自我反思",
+        "  /evoclear 清空全部进化历史（需 y 确认）",
         "",
         "━━━ 主动交互 ━━━━━━━━━━━━━━━━━━━━━━━",
         "  /silent   进入静默模式，我不会主动打扰你",
@@ -416,7 +445,6 @@ def _cmd_status(agent_loop: Any, controller: Any, formatter: Any) -> str:
             except Exception:
                 health_info = "?"
             parts.append(f"  健康度:     {health_info}")
-            parts.append(f"  总事件数:   {es.get('total_events', 0)}")
             parts.append(f"  总事件数:   {es.get('total_events', 0)}")
             # 后台线程状态
             if hasattr(controller, '_evolution'):
@@ -1050,16 +1078,19 @@ async def interactive_repl(
         formatter = OutputFormatter(use_color=not ac.disabled)
 
         # 主动引擎 — 让 Elution 主动发起对话
+        _proactive = None
         try:
+            from src.core.proactive_engine import ProactiveEngine
+            evo = None
             if controller and hasattr(controller, '_evolution'):
-                from src.core.proactive_engine import ProactiveEngine
                 evo = getattr(controller, '_evolution', None)
-                _proactive = ProactiveEngine(
-                    evolution_engine=evo,
-                    cooldown=30.0,  # 两次主动提醒间至少间隔 30 秒
-                )
-            else:
-                _proactive = None
+            # 即使没有 controller 也启动主动引擎（仅限 git/空闲/环境触发）
+            _proactive = ProactiveEngine(
+                evolution_engine=evo,
+                cooldown=15.0,
+                min_idle_time=8.0,
+                min_conversations_between=1,
+            )
         except Exception:
             _proactive = None
 

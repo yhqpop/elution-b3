@@ -66,6 +66,7 @@ class OpenAIClient(LLMClient):
         temperature: float = 0.7,
         timeout: float = DEFAULT_TIMEOUT,
         max_retries: int = MAX_RETRIES,
+        no_proxy: bool = True,
     ):
         self._model = model
         self._api_key = api_key
@@ -74,6 +75,7 @@ class OpenAIClient(LLMClient):
         self._temperature = temperature
         self._timeout = timeout
         self._max_retries = max_retries
+        self._no_proxy = no_proxy
 
     @property
     def model_name(self) -> str:
@@ -117,6 +119,8 @@ class OpenAIClient(LLMClient):
         因为 async with 需要的是对象本身，不是协程。
         """
         import httpx
+        logger.debug("HTTP client: base_url=%s, trust_env=%s, no_proxy=%s",
+                     self._base_url, not self._no_proxy, self._no_proxy)
 
         headers = {
             "Content-Type": "application/json",
@@ -128,6 +132,7 @@ class OpenAIClient(LLMClient):
             base_url=self._base_url or "https://api.openai.com/v1",
             headers=headers,
             timeout=self._timeout,
+            trust_env=not self._no_proxy,
         )
 
     @staticmethod

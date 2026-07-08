@@ -78,6 +78,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "protect_last_n": 10,
         "summary_length": 8192,
     },
+    "llm": {
+        "no_proxy": True,
+    },
     "memory": {
         "db_path": "~/.elution/memory.db",
         "max_results": 5,

@@ -407,15 +407,18 @@ class EvolutionController:
         self.init_evolution_engine()
         self.init_agent_loop()
 
-        # Genesis 阶段 — 后台运行，不阻塞 REPL 启动
+        # Genesis 阶段 — 仅做环境扫描，不调 LLM
         if not self._genesis_completed and self.config.genesis_mode:
-            genesis_task = asyncio.create_task(self.genesis())
-            # 在 REPL 中显示初始化提示
+            try:
+                if self._evolution:
+                    self._evolution.scan_environment()
+            except Exception:
+                pass
+            self._genesis_completed = True
         else:
             self._genesis_completed = True
 
-        # 启动后台静默进化（独立线程，不干扰前台）
-        self.start_background_evolution()
+        # 后台进化由用户通过 /bg 启动，不自动开启
 
         # 将洞察队列连接到 AgentLoop — 后台进化成果注入 LLM 系统提示
         if self._insight_queue and self._agent_loop:
@@ -467,7 +470,9 @@ class EvolutionController:
                 from src.core.proactive_engine import ProactiveEngine
                 _proactive = ProactiveEngine(
                     evolution_engine=self._evolution if hasattr(self, '_evolution') else None,
-                    cooldown=30.0,
+                    cooldown=15.0,
+                    min_idle_time=8.0,
+                    min_conversations_between=1,
                 )
             except Exception:
                 _proactive = None

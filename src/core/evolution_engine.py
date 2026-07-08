@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import logging
@@ -241,7 +242,7 @@ class EvolutionEngine:
         self._performance_history: List[Dict[str, Any]] = []
 
         # 线程安全锁 — 所有共享状态的读写都需要此锁
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
         # 元监控器（不可修改的安全底线）
         self.meta_monitor = _get_meta_monitor(str(self.elution_root))
@@ -391,6 +392,20 @@ class EvolutionEngine:
             entries = [entry.to_dict() for entry in self.evolution_log]
             with open(log_path, "w", encoding="utf-8") as f:
                 json.dump(entries, f, ensure_ascii=False, indent=2)
+
+    def clear_evolution_log(self) -> Dict[str, Any]:
+        """清空进化日志（重置代数和历史记录）。
+        
+        Returns:
+            操作结果
+        """
+        with self._lock:
+            count = len(self.evolution_log)
+            self.evolution_log.clear()
+            self.generation = 0
+            self._save_evolution_log()
+        logger.info("Evolution log cleared: %d entries removed", count)
+        return {"success": True, "cleared_entries": count}
 
     # ------------------------------------------------------------------
     # 自动进化循环
@@ -1328,7 +1343,14 @@ class EvolutionEngine:
         return reflection
 
     def assess_evolution_health(self) -> Dict[str, Any]:
-        """评估进化健康度。
+        """评估进化健康度（多维度）。
+
+        维度:
+          - code_modify: 最近代码修改的置信度
+          - security: 安全覆盖频率
+          - rollback: 回滚频率（回滚多说明改坏了）
+          - llm_success: LLM 调用成功率
+          - fitness: 适应度基准分数（如果有）
 
         Returns:
             健康度评估
@@ -1336,31 +1358,53 @@ class EvolutionEngine:
         if not self.evolution_log:
             return {"score": 1.0, "health": "healthy", "message": "No evolution history"}
 
-        # 计算最近 20 次进化的成功率
-        recent = [e for e in self.evolution_log[-20:]]
+        recent = [e for e in self.evolution_log[-50:]]
         total = len(recent)
         if total == 0:
             return {"score": 1.0, "health": "healthy"}
 
-        # 根据事件类型评估
+        # 维度 1: 代码修改质量
         code_modifies = [e for e in recent if e.event_type == EvolutionEvent.CODE_MODIFY.value]
-        security_overrides = [e for e in recent if e.event_type == EvolutionEvent.SECURITY_OVERRIDE.value]
+        # 检查最近修改的文件是否还存在、语法正确
+        code_health = 1.0
+        checked = 0
+        for e in code_modifies[-10:]:
+            fpath = Path(e.target_module)
+            if fpath.exists() and fpath.suffix == ".py":
+                checked += 1
+                try:
+                    ast.parse(fpath.read_text(encoding="utf-8"))
+                except SyntaxError:
+                    code_health -= 0.3
+        # 置信度惩罚
+        low_conf = sum(1 for e in code_modifies if e.confidence < 0.5)
+        code_health = max(0.0, code_health - low_conf * 0.15)
 
-        # 简单的健康评分：低置信度代码修改越少越健康
-        low_confidence = sum(1 for e in code_modifies if e.confidence < 0.5)
-        security_count = len(security_overrides)
+        # 维度 2: 安全覆盖频率
+        security_count = len([e for e in recent if e.event_type == EvolutionEvent.SECURITY_OVERRIDE.value])
+        security_health = max(0.0, 1.0 - security_count * 0.15)
 
-        # 加入元监控器的健康数据
+        # 维度 3: 回滚频率
+        rollback_count = len([e for e in recent if e.event_type == "rollback"])
+        rollback_health = max(0.0, 1.0 - rollback_count * 0.25)
+
+        # 维度 4: 元监控器健康
         meta_health = 1.0
         if self.meta_monitor:
             meta_health = self.meta_monitor.get_health_score()
 
-        score = max(0.0, 1.0 - (low_confidence * 0.2 + security_count * 0.1))
-        score = score * 0.6 + meta_health * 0.4  # 融合元监控器健康度
+        # 加权综合
+        score = (
+            code_health * 0.35 +
+            security_health * 0.15 +
+            rollback_health * 0.20 +
+            meta_health * 0.30
+        )
+        score = max(0.0, min(1.0, score))
 
-        if score >= 0.8:
+        if score >= 0.7:
             health = "healthy"
-        elif score >= 0.5:
+        elif score >= 0.4:
             health = "degraded"
         else:
             health = "critical"
@@ -1369,8 +1413,15 @@ class EvolutionEngine:
             "score": round(score, 3),
             "health": health,
             "total_events": len(self.evolution_log),
-            "recent_low_confidence": low_confidence,
-            "recent_security_overrides": security_count,
+            "details": {
+                "code_health": round(code_health, 3),
+                "security_health": round(security_health, 3),
+                "rollback_health": round(rollback_health, 3),
+                "meta_health": round(meta_health, 3),
+                "low_confidence_count": low_conf,
+                "security_overrides": security_count,
+                "recent_rollbacks": rollback_count,
+            },
         }
 
     # ------------------------------------------------------------------

@@ -70,6 +70,7 @@ python3 main.py --help
 | `/interactive` | 切回交互模式 |
 | `/rollback` | 回滚最近进化修改 |
 | `/reflect` | 系统自我反思 |
+| `/evoclear` | 清空全部进化历史（需 y 确认） |
 
 ### 主动交互
 

@@ -170,6 +170,7 @@ class ProactiveEngine:
             self._last_event = best_event  # 记住当前事件供序号选择使用
             return best_event
 
+        self._last_event = None
         return None
 
     def on_user_input(self) -> None:
@@ -320,7 +321,7 @@ class ProactiveEngine:
                 )
 
             # 每 10 代汇报一次
-            if gen > 0 and gen % 10 == 0:
+            if gen > 0 and gen % 3 == 0:
                 return ProactiveEvent(
                     priority=0.6,
                     message=f"🧬 进化里程碑：已完成 {gen} 代进化，健康度 {score:.2f}",
@@ -342,7 +343,7 @@ class ProactiveEngine:
         try:
             health = self.evolution_engine.assess_evolution_health()
             score = health.get("score", 1.0)
-            if score < 0.4:
+            if score < 0.6:
                 return ProactiveEvent(
                     priority=0.9,
                     message=f"🩺 进化健康度偏低（{score:.2f}），建议关注",
