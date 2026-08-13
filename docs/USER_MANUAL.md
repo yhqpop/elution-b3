@@ -223,7 +223,7 @@ default_provider: "ollama"
 providers:
   ollama:
     api_key: ""
-    base_url: "http://10.80.141.229:9191/v1"
+    base_url: "http://localhost:11434/v1"
     model: "qwen3.6-27b"
 agent:
   max_turns: 5

@@ -4,7 +4,7 @@
 AgentLoop -> OpenAIClient -> 真实 LLM (本地 Ollama)
   -> 技能系统匹配 -> 会话持久化 -> 跨会话恢复
 
-注意: 此测试需要本地 LLM 可达 (10.80.141.229:9191)。
+注意: 此测试需要本地 LLM 可达 (localhost:11434)。
 如果 LLM 不可达,所有测试会被 pytest.skip 跳过。
 """
 
@@ -20,7 +20,7 @@ from src.llm.openai_client import OpenAIClient
 from src.skills.template_engine import render_template
 
 # 本地 LLM 配置
-LLM_BASE_URL = "http://10.80.141.229:9191/v1"
+LLM_BASE_URL = "http://localhost:11434/v1"
 LLM_MODEL = "qwen3.6-27b"
 LLM_API_KEY = "ollama"
 

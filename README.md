@@ -121,6 +121,16 @@ Elution B3 是一个**元编程智能体系统**，核心是持续自我改进�
 
 *架构参考：[Hermes Agent](https://github.com/NousResearch/Hermes) (MIT)，基于架构研究清洁实现。详见 [ATTRIBUTION.md](ATTRIBUTION.md)。*
 
+### 依赖说明
+
+| 依赖 | 协议 | 备注 |
+|------|------|------|
+| httpx | BSD 3-Clause | HTTP 客户端 |
+| beautifulsoup4 | MIT | HTML 解析 |
+| pyyaml | MIT | 配置解析 |
+| edge-tts | MIT | ⚠️ TTS 可选后端，逆向工程微软 Edge API，使用者自行评估风险 |
+| **TTS 替代** | **Piper TTS** | 完全本地开源，无法律风险 |
+
 ## 自我进化架构
 
 ```

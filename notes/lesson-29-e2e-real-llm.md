@@ -104,7 +104,7 @@ def llm_client():
     return OpenAIClient(
         model="qwen3.6-27b",
         api_key="ollama",
-        base_url="http://10.80.141.229:9191/v1",
+        base_url="http://localhost:11434/v1",
         max_tokens=1024,  # 关键: 256 不够
         temperature=0.1,
     )
